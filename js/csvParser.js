@@ -694,83 +694,133 @@
     global.localStorage.setItem(fallbackStoreName(storeName), JSON.stringify(data || {}));
   }
 
+  function mergeStoreObjects(primary, secondary) {
+    var merged = {};
+    Object.keys(secondary || {}).forEach(function(key) {
+      merged[key] = secondary[key];
+    });
+    Object.keys(primary || {}).forEach(function(key) {
+      merged[key] = primary[key];
+    });
+    return merged;
+  }
+
   async function storePut(storeName, record) {
+    var fallbackStore = fallbackLoadStore(storeName);
+    fallbackStore[record.eventoKey] = record;
+    fallbackSaveStore(storeName, fallbackStore);
+
     if (!supportsIndexedDB()) {
-      var fallbackStore = fallbackLoadStore(storeName);
-      fallbackStore[record.eventoKey] = record;
-      fallbackSaveStore(storeName, fallbackStore);
       return record;
     }
 
-    var db = await openDB();
-    return new Promise(function(resolve, reject) {
-      var tx = db.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).put(record);
-      tx.oncomplete = function() { resolve(record); };
-      tx.onerror = function() { reject(tx.error); };
-    });
+    try {
+      var db = await openDB();
+      return await new Promise(function(resolve, reject) {
+        var tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(record);
+        tx.oncomplete = function() { resolve(record); };
+        tx.onerror = function() { reject(tx.error); };
+      });
+    } catch (error) {
+      return record;
+    }
   }
 
   async function storeGet(storeName, key) {
+    var fallbackStore = fallbackLoadStore(storeName);
+    var fallbackRecord = fallbackStore[key] || null;
+
     if (!supportsIndexedDB()) {
-      var fallbackStore = fallbackLoadStore(storeName);
-      return fallbackStore[key] || null;
+      return fallbackRecord;
     }
 
-    var db = await openDB();
-    return new Promise(function(resolve, reject) {
-      var request = db.transaction(storeName, 'readonly').objectStore(storeName).get(key);
-      request.onsuccess = function() { resolve(request.result || null); };
-      request.onerror = function() { reject(request.error); };
-    });
+    try {
+      var db = await openDB();
+      var indexedRecord = await new Promise(function(resolve, reject) {
+        var request = db.transaction(storeName, 'readonly').objectStore(storeName).get(key);
+        request.onsuccess = function() { resolve(request.result || null); };
+        request.onerror = function() { reject(request.error); };
+      });
+      return indexedRecord || fallbackRecord;
+    } catch (error) {
+      return fallbackRecord;
+    }
   }
 
   async function storeGetAll(storeName) {
+    var fallbackStore = fallbackLoadStore(storeName);
+
     if (!supportsIndexedDB()) {
-      var fallbackStore = fallbackLoadStore(storeName);
       return Object.keys(fallbackStore).map(function(key) {
         return fallbackStore[key];
       });
     }
 
-    var db = await openDB();
-    return new Promise(function(resolve, reject) {
-      var request = db.transaction(storeName, 'readonly').objectStore(storeName).getAll();
-      request.onsuccess = function() { resolve(request.result || []); };
-      request.onerror = function() { reject(request.error); };
-    });
+    try {
+      var db = await openDB();
+      var indexedRecords = await new Promise(function(resolve, reject) {
+        var request = db.transaction(storeName, 'readonly').objectStore(storeName).getAll();
+        request.onsuccess = function() { resolve(request.result || []); };
+        request.onerror = function() { reject(request.error); };
+      });
+      var indexedMap = {};
+      (indexedRecords || []).forEach(function(record) {
+        if (record && record.eventoKey) {
+          indexedMap[record.eventoKey] = record;
+        }
+      });
+      var merged = mergeStoreObjects(indexedMap, fallbackStore);
+      return Object.keys(merged).map(function(key) {
+        return merged[key];
+      });
+    } catch (error) {
+      return Object.keys(fallbackStore).map(function(key) {
+        return fallbackStore[key];
+      });
+    }
   }
 
   async function storeDelete(storeName, key) {
+    var fallbackStore = fallbackLoadStore(storeName);
+    delete fallbackStore[key];
+    fallbackSaveStore(storeName, fallbackStore);
+
     if (!supportsIndexedDB()) {
-      var fallbackStore = fallbackLoadStore(storeName);
-      delete fallbackStore[key];
-      fallbackSaveStore(storeName, fallbackStore);
       return true;
     }
 
-    var db = await openDB();
-    return new Promise(function(resolve, reject) {
-      var tx = db.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).delete(key);
-      tx.oncomplete = function() { resolve(true); };
-      tx.onerror = function() { reject(tx.error); };
-    });
+    try {
+      var db = await openDB();
+      return await new Promise(function(resolve, reject) {
+        var tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).delete(key);
+        tx.oncomplete = function() { resolve(true); };
+        tx.onerror = function() { reject(tx.error); };
+      });
+    } catch (error) {
+      return true;
+    }
   }
 
   async function storeClear(storeName) {
+    fallbackSaveStore(storeName, {});
+
     if (!supportsIndexedDB()) {
-      fallbackSaveStore(storeName, {});
       return true;
     }
 
-    var db = await openDB();
-    return new Promise(function(resolve, reject) {
-      var tx = db.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).clear();
-      tx.oncomplete = function() { resolve(true); };
-      tx.onerror = function() { reject(tx.error); };
-    });
+    try {
+      var db = await openDB();
+      return await new Promise(function(resolve, reject) {
+        var tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).clear();
+        tx.oncomplete = function() { resolve(true); };
+        tx.onerror = function() { reject(tx.error); };
+      });
+    } catch (error) {
+      return true;
+    }
   }
 
   async function safeFetchJson(url, fallback) {

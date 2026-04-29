@@ -196,6 +196,12 @@
                 .replace(/'/g, '&#39;');
         }
 
+        function sortDistanceLabels(values) {
+            return (values || []).slice().sort(function(a, b) {
+                return String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+            });
+        }
+
         function validTimeSeconds(value) {
             const seconds = YairStore.timeToSortableSeconds(value);
             return Number.isFinite(seconds) ? seconds : Number.POSITIVE_INFINITY;
